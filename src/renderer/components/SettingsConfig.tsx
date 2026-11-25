@@ -10,7 +10,7 @@ import { openExternal } from "@/lib/web-platform";
 import { APP_AUTHOR, APP_DISPLAY_NAME, APP_GITHUB_URL, APP_VERSION, PI_VERSION } from "@/lib/app-version";
 import appIconUrl from "../../../build/icon.png";
 import { isAutoSessionTitleEnabled, setAutoSessionTitleEnabled } from "../lib/auto-session-title";
-import { getCacheWarmingStatus, setCacheWarmingMode } from "../lib/api-client";
+import { getCacheWarmingStatus, restartPi, setCacheWarmingMode } from "../lib/api-client";
 
 export type SettingsTab = "general" | "models" | "skills" | "plugins" | "about";
 
@@ -666,7 +666,82 @@ function GeneralSettings({
           </select>
         </SettingRow>
       </section>
+
+      <div style={{ height: 1, background: "var(--border)", maxWidth: 620, margin: "28px 0" }} />
+
+      <RestartPiSection />
     </div>
+  );
+}
+
+function RestartPiSection() {
+  const controlId = useId();
+  const [state, setState] = useState<"idle" | "confirm" | "restarting">("idle");
+  const [error, setError] = useState<string | null>(null);
+
+  const restart = async (): Promise<void> => {
+    setState("restarting");
+    setError(null);
+    try {
+      await restartPi(); // reloads the page on success
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setState("idle");
+    }
+  };
+
+  const buttonStyle: React.CSSProperties = {
+    height: 32,
+    padding: "0 14px",
+    borderRadius: 7,
+    border: "1px solid var(--border)",
+    background: "var(--bg-panel)",
+    color: "var(--text)",
+    fontSize: 12,
+    cursor: "pointer",
+  };
+
+  return (
+    <section style={{ maxWidth: 620 }}>
+      <h2 style={{ margin: 0, fontSize: 14, color: "var(--text)" }}>{"Pi"}</h2>
+      <p style={{ margin: "6px 0 16px", fontSize: 12, lineHeight: 1.6, color: "var(--text-dim)" }}>
+        {
+          "Restart Pi to reload settings.json, scoped models, extensions, skills, and prompts from disk. Running agent turns are stopped; session history is kept."
+        }
+      </p>
+      <SettingRow label={"Restart Pi"} controlId={controlId}>
+        {state === "confirm" ? (
+          <div style={{ display: "flex", gap: 8 }}>
+            <button type="button" style={buttonStyle} onClick={() => setState("idle")}>
+              {"Cancel"}
+            </button>
+            <button
+              id={controlId}
+              type="button"
+              style={{ ...buttonStyle, borderColor: "var(--danger)", color: "var(--danger)" }}
+              onClick={() => void restart()}
+            >
+              {"Restart now"}
+            </button>
+          </div>
+        ) : (
+          <button
+            id={controlId}
+            type="button"
+            disabled={state === "restarting"}
+            style={{ ...buttonStyle, cursor: state === "restarting" ? "wait" : "pointer" }}
+            onClick={() => setState("confirm")}
+          >
+            {state === "restarting" ? "Restarting…" : "Restart"}
+          </button>
+        )}
+      </SettingRow>
+      {error && (
+        <p role="alert" style={{ margin: "8px 0 0", fontSize: 12, lineHeight: 1.55, color: "var(--danger)" }}>
+          {error}
+        </p>
+      )}
+    </section>
   );
 }
 

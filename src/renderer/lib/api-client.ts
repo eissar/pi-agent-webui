@@ -121,6 +121,15 @@ export async function agentState(sessionId: string) {
   return call("agent.state", { sessionId });
 }
 
+/**
+ * Restart Pi in the backend (sessions, settings, models, extensions), then
+ * reload the page so the UI reopens the current session against fresh state.
+ */
+export async function restartPi(): Promise<void> {
+  await call("host.restart");
+  window.location.reload();
+}
+
 export async function getCacheWarmingStatus() {
   return call("settings.getCacheWarming");
 }
