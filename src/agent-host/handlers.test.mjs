@@ -35,20 +35,40 @@ async function loadHandlersModule() {
   return modulePromise;
 }
 
-async function captureHandlers() {
+async function captureHandlers(lifecycle) {
   const { registerHandlers } = await loadHandlersModule();
   const handlers = {};
   const events = [];
-  registerHandlers({
-    handle(next) {
-      Object.assign(handlers, next);
+  registerHandlers(
+    {
+      handle(next) {
+        Object.assign(handlers, next);
+      },
+      emit(topic, key, data) {
+        events.push({ topic, key, data });
+      },
     },
-    emit(topic, key, data) {
-      events.push({ topic, key, data });
-    },
-  });
+    lifecycle,
+  );
   return { handlers, events };
 }
+
+test("host.restart runs the Pi restart routine and resolves after it completes", async () => {
+  let restarts = 0;
+  const { handlers } = await captureHandlers({
+    restartPi: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      restarts++;
+    },
+  });
+  assert.deepEqual(await handlers["host.restart"](), { ok: true });
+  assert.equal(restarts, 1);
+});
+
+test("host.restart with no live sessions completes without error", async () => {
+  const { handlers } = await captureHandlers();
+  assert.deepEqual(await handlers["host.restart"](), { ok: true });
+});
 
 test("agent command envelope validation runs before session lookup without closing the open command domain", async () => {
   const { handlers } = await captureHandlers();
@@ -154,9 +174,10 @@ test("model connection tests use isolated configuration and preserve success and
 test("registerHandlers exposes every contract method exactly once", async () => {
   const { handlers } = await captureHandlers();
   // Keep in sync with src/contract/api.ts: one handler per contract method.
-  assert.equal(Object.keys(handlers).length, 46);
+  assert.equal(Object.keys(handlers).length, 47);
   for (const method of [
     "host.ping",
+    "host.restart",
     "sessions.list",
     "sessions.contextPage",
     "sessions.entryContent",

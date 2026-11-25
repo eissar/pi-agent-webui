@@ -27,9 +27,26 @@ import { disposeAllRpcSessions, subscribeRunningSessions } from "./rpc-manager";
 
 import { createFileWatchService, stopAllFileWatches } from "./file-watch";
 import { createAuthLoginService } from "./auth-login";
-import { modelCatalogRefreshCoordinator } from "./model-runtime";
+import { modelCatalogRefreshCoordinator, reloadSharedModelRuntimeConfig } from "./model-runtime";
 
-export function registerHandlers(server: RpcServer): () => Promise<void> {
+export type HostLifecycleOptions = {
+  /** Override the Pi restart routine (tests). Defaults to restartPi. */
+  restartPi?: () => Promise<void>;
+};
+
+/**
+ * Restart Pi in-process: abort and dispose every live agent session so the next
+ * access rebuilds it from its session file with fresh settings, models,
+ * extensions, skills, and prompts; then reload the shared model runtime.
+ * The server process and its WebSocket connections stay up.
+ */
+export async function restartPi(): Promise<void> {
+  modelCatalogRefreshCoordinator.cancelAll();
+  await disposeAllRpcSessions("pi-restart");
+  await reloadSharedModelRuntimeConfig();
+}
+
+export function registerHandlers(server: RpcServer, lifecycle: HostLifecycleOptions = {}): () => Promise<void> {
   const bindings = createSessionEventBindings(server);
   let closing = false;
   const fileWatch = createFileWatchService(server);
@@ -64,6 +81,11 @@ export function registerHandlers(server: RpcServer): () => Promise<void> {
 
   server.handle({
     "host.ping": guard(() => ({ ok: true as const, ts: Date.now() })),
+
+    "host.restart": guard(async () => {
+      await (lifecycle.restartPi ?? restartPi)();
+      return { ok: true as const };
+    }),
 
     "sessions.list": guard(sessionHandlers.list),
 

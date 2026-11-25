@@ -30,6 +30,12 @@ import type {
 /** Request/response API surface (replaces HTTP routes). */
 export interface Api {
   "host.ping": { params: void; result: { ok: true; ts: number } };
+  /**
+   * Restart Pi in-process: dispose every live agent session (aborting running
+   * turns) so each is rebuilt from disk on next use, and reload the shared model
+   * runtime. The server process and connections stay up.
+   */
+  "host.restart": { params: void; result: { ok: true } };
 
   // Sessions & projects
   "sessions.list": {
