@@ -77,7 +77,7 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     hmr: false,
-    allowedHosts: ["mini-server", "client"],
+    allowedHosts: ["mini-server", "client", "white"],
     proxy: {
       "/rpc": {
         target: "http://127.0.0.1:7860",
