@@ -45,7 +45,7 @@ npm start
 PI_WEBUI_HOST=0.0.0.0 PI_WEBUI_PORT=8080 npm start
 ```
 
-_Note on remote access:_ When binding to non-loopback addresses (e.g. `0.0.0.0`), a bearer authentication token is automatically generated and printed in the server log to protect against unauthorized access. You can also supply your own via `PI_WEBUI_TOKEN=secret npm start` and append `?token=secret` to the browser URL.
+_Note on remote access:_ The server does **not** authenticate connections. When bound to a non-loopback address (e.g. `0.0.0.0`) anyone who can reach the port gets a full Pi agent (shell, file edits, stored provider credentials). The `Remote mode: token authentication enforced` log line and the renderer's `?token=` parameter are not backed by a server-side check. Bind only on trusted networks, or prefer loopback plus an SSH tunnel (`ssh -L 7860:127.0.0.1:7860 host`).
 
 #### Development mode:
 
@@ -64,6 +64,21 @@ Then open http://localhost:5173/ (or the host/port Vite reports).
 
 Extra arguments after `--` are forwarded to Vite. To run Vite without the backend,
 use `npm run dev:renderer`.
+
+### Restarting Pi without restarting the server
+
+Settings → General → **Restart Pi** reloads Pi in-process. It aborts running turns, disposes every
+live agent session, and reloads the shared model runtime. Each session is rebuilt from its JSONL
+file on next use, so edits to `~/.pi/agent/settings.json` (scoped models, default tools),
+`models.json`, extensions, skills, and prompts take effect. Session history is kept; the server
+process and WebSocket connections stay up, and the page reloads when the restart finishes.
+
+The same operation is available over RPC as `host.restart` (no params, returns `{ ok: true }`).
+
+Why this is needed: each live session holds its own in-memory `SettingsManager` and resource
+loader. They do not watch the files on disk, so external edits stay invisible to an open session
+until it is rebuilt. (`models.list` builds fresh services per call and already reads the current
+file.) Changes to the server's own code still need a rebuild and process restart.
 
 ## Testing
 

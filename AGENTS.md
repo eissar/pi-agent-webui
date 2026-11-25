@@ -17,4 +17,6 @@ curl -fsS http://127.0.0.1:5173/healthz
 journalctl --user -u pi-webui-backend.service -n 50 --no-pager
 ```
 
+To pick up changes to `~/.pi/agent` (settings, scoped models, extensions, skills, prompts) without a process restart, use Settings → General → **Restart Pi** or the `host.restart` RPC. It disposes all live agent sessions (aborting running turns) and keeps the server up. A process restart is only needed for backend code changes.
+
 The service starts the existing `out/server/main.mjs` bundle, not a watcher or an automatic build. Test experimental backends on a separate port (for example 7891); do not displace the live backend. Coordinate any necessary live restart with the user and verify both HTTP health and the `/rpc` WebSocket afterward.
