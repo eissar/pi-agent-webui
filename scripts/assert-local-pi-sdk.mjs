@@ -20,7 +20,7 @@ export function assertLocalPiSdk() {
   }
   const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
   const install = `npm install --prefix ${quote(sdkRoot)} --save-exact ${quote(`@earendil-works/pi-coding-agent@${version}`)}`;
-  const instructions = `Detected Pi CLI version: ${version}\nInstall the matching SDK:\n  ${install}\nThen rerun npm run dev.`;
+  const instructions = `Detected Pi CLI version: ${version}\nInstall the matching SDK:\n  ${install}\nThen rerun npm run serve.`;
   const manifest = path.join(sdkRoot, "node_modules", "@earendil-works", "pi-coding-agent", "package.json");
   let sdk;
   try {

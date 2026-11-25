@@ -18,52 +18,23 @@ In browser mode, `window.piBridge` is polyfilled to bridge renderer RPC calls ac
 npm install
 ```
 
-### 2. Build
+### 2. Build and run
 
 ```bash
-# Build both the Node backend and Vite renderer
-npm run build:server
-npm run build:renderer
+npm run serve
 ```
 
-Or build components individually:
+This builds the server (`out/server/`) and the UI (`out/renderer/`), then starts **one Node
+process** on `http://0.0.0.0:5173` that serves the UI and the `/rpc` WebSocket on the same port.
+The UI is static files sent to your browser; there is no separate renderer or dev server.
 
-```bash
-npm run build:server    # builds server bundle to out/server/
-npm run build:renderer  # builds Vite assets to out/renderer/
-```
-
-### 3. Run
-
-#### Production mode (Node server serves both API and static assets):
-
-```bash
-# Start on http://127.0.0.1:7860
-npm start
-
-# Or bind to all interfaces / custom port
-PI_WEBUI_HOST=0.0.0.0 PI_WEBUI_PORT=8080 npm start
-```
+- Code change: Ctrl-C, then `npm run serve` again.
+- Change in `~/.pi/agent` (settings, scoped models, extensions, skills): Settings → General →
+  **Restart Pi**, no process restart needed.
+- Build without starting: `npm run build`. Start an existing build with custom bind:
+  `PI_WEBUI_HOST=127.0.0.1 PI_WEBUI_PORT=7860 npm start`.
 
 _Note on remote access:_ The server does **not** authenticate connections. When bound to a non-loopback address (e.g. `0.0.0.0`) anyone who can reach the port gets a full Pi agent (shell, file edits, stored provider credentials). The `Remote mode: token authentication enforced` log line and the renderer's `?token=` parameter are not backed by a server-side check. Bind only on trusted networks, or prefer loopback plus an SSH tunnel (`ssh -L 7860:127.0.0.1:7860 host`).
-
-#### Development mode:
-
-A single command builds and starts the backend (port 7860), waits for it to become
-ready, and then starts the Vite dev server with hot reload (port 5173). Terminating
-it (Ctrl-C) shuts both down.
-
-```bash
-npm run dev
-
-# Bind Vite to all interfaces so it is reachable by hostname/LAN:
-npm run dev -- --host 0.0.0.0
-```
-
-Then open http://localhost:5173/ (or the host/port Vite reports).
-
-Extra arguments after `--` are forwarded to Vite. To run Vite without the backend,
-use `npm run dev:renderer`.
 
 ### Restarting Pi without restarting the server
 
