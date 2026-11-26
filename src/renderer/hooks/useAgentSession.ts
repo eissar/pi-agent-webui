@@ -5,7 +5,7 @@ import type { SlashCommandInfo } from "@contract/agent-commands";
 export type { SlashCommandInfo } from "@contract/agent-commands";
 import { normalizeToolCalls } from "@/lib/normalize";
 import { sendAgentCommand } from "@/lib/agent-client";
-import { agentState, newAgent } from "@/lib/api-client";
+import { agentState, getConnectionSnapshot, newAgent, subscribeConnection } from "@/lib/api-client";
 import { getToolNamesForPreset, getPresetFromTools } from "@/lib/tool-presets";
 import type { SessionStatsInfo } from "@/lib/pi-types";
 import { useSessionEvents } from "./useSessionEvents";
@@ -555,8 +555,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         if (!canSettle || busy || !agentRunningRef.current) return;
         applyRuntimeSnapshot({ running: data.running, state }, ticket);
         await finishPromptWithoutStream(sid, runId);
-      } catch {
+      } catch (error) {
         // Network still down — the next poll / visibility / online tick retries.
+        console.error("[session] agent state reconciliation failed:", error);
       }
     },
     [applyRuntimeSnapshot, finishPromptWithoutStream, isActive, runtimeGate],
@@ -585,6 +586,35 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       window.removeEventListener("online", reconcile);
     };
   }, [agentRunning, reconcileAgentState]);
+
+  // A reconnected stream cannot replay events lost while disconnected. Reload
+  // persisted history and reconcile the live run after subscriptions are restored.
+  useEffect(() => {
+    return subscribeConnection(() => {
+      if (getConnectionSnapshot().status !== "connected") return;
+      const sid = sessionIdRef.current;
+      if (!sid || !isActive()) return;
+      void ensureEventsConnected(sid).then(async () => {
+        if (!isActive() || sessionIdRef.current !== sid) return;
+        if (agentRunningRef.current) {
+          await reconcileAgentState(sid);
+          // A busy run can lose completed messages while disconnected too.
+          if (isActive() && sessionIdRef.current === sid && agentRunningRef.current) await loadSession(sid, false, true);
+          return;
+        }
+        const ticket = runtimeGate.capture();
+        const snapshot = await loadSession(sid, false, true);
+        if (!isActive() || sessionIdRef.current !== sid || !runtimeGate.accept(ticket, "run")) return;
+        if (snapshot?.running && (snapshot.state?.isStreaming || snapshot.state?.isPromptRunning)) {
+          agentRunningRef.current = true;
+          dispatchTurn({ type: "start", phase: snapshot.state.isStreaming ? "waiting_model" : "running_command" });
+        }
+      }).catch((error) => {
+        console.error("[session] reconnect reconciliation failed:", error);
+        addNotice({ type: "error", message: "Could not restore session updates after reconnect." });
+      });
+    });
+  }, [addNotice, ensureEventsConnected, isActive, loadSession, reconcileAgentState, runtimeGate]);
 
   useEffect(() => {
     agentRunningRef.current = agentRunning;
@@ -706,6 +736,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       beginLocalTurn();
 
       const piImages = images?.map((img) => ({ type: "image" as const, data: img.data, mimeType: img.mimeType }));
+      let promptSent = false;
 
       try {
         let sentSessionId: string | null = null;
@@ -727,6 +758,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
               }
             }
             await ensureEventsConnected(sid);
+            promptSent = true;
             await sendAgentCommand(sid, {
               type: "prompt",
               message,
@@ -749,6 +781,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         } else if (session) {
           sentSessionId = session.id;
           await ensureEventsConnected(session.id);
+          promptSent = true;
           await sendAgentCommand(session.id, {
             type: "prompt",
             message,
@@ -762,6 +795,18 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       } catch (e) {
         console.error("Failed to send message:", e);
         if (!ownsView() || ownedPromptRunIdRef.current !== promptRunId) throw e;
+        const ambiguous = promptSent && e && typeof e === "object" && "code" in e && (e.code === "CLOSED" || e.code === "TIMEOUT");
+        if (ambiguous) {
+          addNotice({
+            type: "error",
+            message: "Connection lost while sending. The prompt may have been accepted; check the session before retrying.",
+          });
+          // Do not restore the draft or replay: the server may already be running it.
+          if (isNew) promoteNewSession(1, message);
+          const sid = sessionIdRef.current;
+          if (sid && getConnectionSnapshot().status === "connected") void reconcileAgentState(sid);
+          return;
+        }
         const optimisticKey = optimisticUserMessageKeyRef.current;
         if (optimisticKey) {
           updateHistory((current) => {
@@ -794,6 +839,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       ensureNewSession,
       ensureEventsConnected,
       promoteNewSession,
+      reconcileAgentState,
       runtimeGate,
       waitForPromptSettlement,
       addNotice,

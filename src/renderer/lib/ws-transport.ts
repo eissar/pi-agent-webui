@@ -82,34 +82,38 @@ export function createWebSocketPort(
     ws.addEventListener(
       "open",
       () => {
-        for (const payload of pendingSends.splice(0)) ws.send(payload);
-        resolve();
+        try {
+          for (const payload of pendingSends.splice(0)) ws.send(payload);
+          resolve();
+        } catch (error) {
+          reject(error);
+        }
       },
       { once: true },
     );
     ws.addEventListener("error", () => reject(new Error(`WebSocket connection failed: ${url}`)), { once: true });
+    ws.addEventListener("close", () => reject(new Error(`WebSocket closed before opening: ${url}`)), { once: true });
   });
 
   return {
     port: {
-      addEventListener(type: "message" | "close", listener: any) {
+      addEventListener(type: "message" | "close", listener: MessageListener | CloseListener) {
         if (type === "message") {
-          messageListeners.add(listener);
+          messageListeners.add(listener as MessageListener);
         } else if (type === "close") {
-          closeListeners.add(listener);
+          closeListeners.add(listener as CloseListener);
         }
       },
-      removeEventListener(type: "message" | "close", listener: any) {
+      removeEventListener(type: "message" | "close", listener: MessageListener | CloseListener) {
         if (type === "message") {
-          messageListeners.delete(listener);
+          messageListeners.delete(listener as MessageListener);
         } else if (type === "close") {
-          closeListeners.delete(listener);
+          closeListeners.delete(listener as CloseListener);
         }
       },
       postMessage(message) {
-        // Never throw for transient socket states (CONNECTING / CLOSING / CLOSED).
-        // A not-yet-open socket is buffered; a closed one drops the message and
-        // surfaces the failure through the close/error listeners instead.
+        // A not-yet-open socket is buffered; a closed socket must fail the
+        // caller immediately rather than silently dropping the request.
         const payload = typeof message === "string" ? message : JSON.stringify(message);
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(payload);
@@ -119,6 +123,7 @@ export function createWebSocketPort(
           pendingSends.push(payload);
           return;
         }
+        throw new Error("WebSocket is closed");
       },
       start() {
         /* browser WebSockets deliver messages immediately */

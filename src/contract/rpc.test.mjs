@@ -183,6 +183,26 @@ test("client calls time out and remote close settles pending calls", async () =>
   }
 });
 
+test("remote close rejects later calls and subscriptions without sending", async () => {
+  const listeners = new Map();
+  let sends = 0;
+  const port = {
+    addEventListener(type, listener) { listeners.set(type, listener); },
+    removeEventListener(type) { listeners.delete(type); },
+    start() {},
+    postMessage() { sends++; },
+    close() {},
+  };
+  const client = createRpcClient(port);
+  const pending = client.call("host.ping");
+  listeners.get("close")();
+  await assert.rejects(pending, (error) => error.code === "CLOSED" && /may have been processed/.test(error.message));
+  await assert.rejects(client.call("host.ping"), (error) => error.code === "CLOSED");
+  assert.throws(() => client.subscribe("agent.running", "*", () => {}), (error) => error.code === "CLOSED");
+  assert.equal(sends, 1);
+  client.close();
+});
+
 test("a long-running operation can use a dedicated per-call timeout", async (t) => {
   const { client, server } = createPair(t);
   server.handle({

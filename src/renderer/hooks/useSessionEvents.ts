@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import type { AgentEvent } from "@contract/types";
-import { subscribeAgentEvents, subscribeSessionsChanged } from "@/lib/api-client";
+import { getConnectionSnapshot, RPC_CONNECT_TIMEOUT_MS, subscribeAgentEvents, subscribeConnection, subscribeSessionsChanged } from "@/lib/api-client";
 import { SessionRefreshQueue } from "@/lib/session-refresh-queue";
 import {
   connectTimedEventStream,
@@ -9,7 +9,7 @@ import {
   type EventStreamConnectionStatus,
 } from "@/lib/event-stream-connection";
 
-const EVENT_STREAM_CONNECT_TIMEOUT_MS = 5_000;
+const EVENT_STREAM_CONNECT_TIMEOUT_MS = RPC_CONNECT_TIMEOUT_MS;
 
 export class EventStreamConnectionError extends Error {
   constructor(public readonly status: Exclude<EventStreamConnectionStatus, "connected">) {
@@ -90,21 +90,35 @@ export function useSessionEvents({
     // Subscribe independently: persisted changes remain useful when the agent
     // stream is unavailable. The current ID also covers new-session promotion
     // without closing the stream that is already producing the first answer.
-    void connectTimedEventStream({
-      manager: changes,
-      signal: lifetime.signal,
-      subscribe: subscribeSessionsChanged,
-      onEvent: (event) => {
-        const current = sessionIdRef.current;
-        if (current && (event.sessionId === current || event.fullRefresh === true)) {
-          refreshQueue.request(event.deleted || event.fullRefresh ? 0 : (delayRef.current?.() ?? 0));
-        }
-      },
-      timeoutMs: EVENT_STREAM_CONNECT_TIMEOUT_MS,
-    }).then(report("session changes"));
+    let changesConnecting = false;
+    const connectChanges = () => {
+      if (changesConnecting || changesUnsubRef.current || lifetime.signal.aborted) return;
+      changesConnecting = true;
+      void connectTimedEventStream({
+        manager: changes,
+        signal: lifetime.signal,
+        subscribe: subscribeSessionsChanged,
+        onEvent: (event) => {
+          const current = sessionIdRef.current;
+          if (current && (event.sessionId === current || event.fullRefresh === true)) {
+            refreshQueue.request(event.deleted || event.fullRefresh ? 0 : (delayRef.current?.() ?? 0));
+          }
+        },
+        timeoutMs: EVENT_STREAM_CONNECT_TIMEOUT_MS,
+      }).then((result) => {
+        changesConnecting = false;
+        report("session changes")(result);
+        if (result.status === "connected" && !lifetime.signal.aborted) refreshQueue.request(0);
+      });
+    };
+    const unsubscribeConnection = subscribeConnection(() => {
+      if (getConnectionSnapshot().status === "connected") connectChanges();
+    });
+    connectChanges();
 
     return () => {
       lifetime.abort();
+      unsubscribeConnection();
       refreshQueue.dispose();
       if (refreshQueueRef.current === refreshQueue) refreshQueueRef.current = null;
       events.invalidate();

@@ -17,8 +17,12 @@ const { watchFile, api } = await importTestBundle("file-watch-client", {
         build.onLoad({ filter: /.*/, namespace: "watch-test" }, () => ({
           contents: `
       export const calls = [], subscriptions = [];
-      let install, start;
-      export function reset(options) { calls.length = subscriptions.length = 0; install = options.install; start = options.start; }
+      let install, start, status = 'connected';
+      const listeners = new Set();
+      export function reset(options) { calls.length = subscriptions.length = 0; listeners.clear(); status = 'connected'; install = options.install; start = options.start; }
+      export function getConnectionSnapshot() { return {status}; }
+      export function subscribeConnection(listener) { listeners.add(listener); return () => listeners.delete(listener); }
+      export function disconnect() { status = 'disconnected'; for (const listener of [...listeners]) listener(); }
       export async function subscribe(topic, key, on) {
         const entry = {topic, key, on, released: 0}; subscriptions.push(entry);
         await install?.promise;
@@ -91,6 +95,17 @@ test("same-path consumers preserve path and authorization while stopping only th
   assert.equal(api.subscriptions[0].released, 1);
   assert.equal(api.subscriptions[1].released, 1);
   assert.equal(f.stops().length, 2);
+});
+
+test("disconnect marks a socket-owned watch unavailable without stopping on a replacement socket", async (t) => {
+  const f = fixture(t);
+  f.watch();
+  await settle();
+  assert.deepEqual(f.statuses, [true]);
+  api.disconnect();
+  assert.deepEqual(f.statuses, [true, false]);
+  assert.equal(f.stops().length, 0);
+  assert.equal(api.subscriptions[0].released, 1);
 });
 
 test("closing before subscription installation releases the late subscription without starting a watch", async (t) => {

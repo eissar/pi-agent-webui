@@ -1,5 +1,5 @@
 import type { Streams } from "@contract/api";
-import { call, subscribe } from "./api-client";
+import { call, getConnectionSnapshot, subscribe, subscribeConnection } from "./api-client";
 import { randomUuid } from "./uuid";
 
 type FileChange = Streams["files.changed"];
@@ -24,16 +24,23 @@ export function watchFile(
   let unsubscribe: (() => void) | undefined;
   let pendingChange: FileChange | undefined;
   let pendingError = false;
+  // Host leases belong to one socket and are released when that socket closes.
+  // A restored event subscription is not a restored file watch.
+  let removeConnectionListener: (() => void) | undefined;
 
   const close = () => {
     if (closed) return;
     closed = true;
     pendingChange = undefined;
+    removeConnectionListener?.();
+    removeConnectionListener = undefined;
     unsubscribe?.();
     unsubscribe = undefined;
     // This retires a pending Host acquisition too. Stopping is independent of
     // waiting for the start acknowledgement, which can arrive after unmount.
-    if (started) void call("files.watchStop", { path, watchId }).catch(() => {});
+    if (started && getConnectionSnapshot().status === "connected") {
+      void call("files.watchStop", { path, watchId }).catch((error) => console.error("[file-watch] stop failed:", error));
+    }
   };
   const unavailable = () => {
     if (closed) return;
@@ -59,6 +66,13 @@ export function watchFile(
       return;
     }
     unsubscribe = off;
+    removeConnectionListener = subscribeConnection(() => {
+      if (getConnectionSnapshot().status !== "connected") unavailable();
+    });
+    if (getConnectionSnapshot().status !== "connected") {
+      unavailable();
+      return;
+    }
     started = true;
     await call("files.watchStart", { path, sourceSessionId: sourceSessionId ?? undefined, watchId });
     if (closed) return;

@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { SectionTitle } from "../form-controls";
-import { call, subscribeAuthLogin } from "@/lib/api-client";
+import { call, getConnectionSnapshot, subscribeAuthLogin, subscribeConnection } from "@/lib/api-client";
 import { openExternal } from "@/lib/web-platform";
 import type { ProviderStatus as OAuthProvider, LoginProgressEvent } from "@contract/types";
 import { type ModelSelectionControl, ManagedModelsControl } from "./ManagedModelsControl";
@@ -44,6 +44,14 @@ export function OAuthDetail({
     submissionRef.current = null;
     off?.();
   }, []);
+
+  useEffect(() => subscribeConnection(() => {
+    if (getConnectionSnapshot().status === "connected" || !progressUnsubRef.current) return;
+    loginAttemptRef.current += 1;
+    challengeRef.current = null;
+    closeProgress();
+    setLoginState({ phase: "error", message: "Connection lost during login. The result may be unknown; refresh provider status before retrying." });
+  }), [closeProgress]);
 
   useEffect(() => {
     if (loginState.phase === "auth" || loginState.phase === "prompt") {

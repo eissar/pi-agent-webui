@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { listSessions, subscribeSessionsChanged } from "@/lib/api-client";
+import { getConnectionSnapshot, listSessions, RPC_CONNECT_TIMEOUT_MS, subscribeConnection, subscribeSessionsChanged } from "@/lib/api-client";
 import { SessionListStore } from "@/lib/session-list-store";
 import { connectTimedEventStream, EventStreamConnectionManager } from "@/lib/event-stream-connection";
 
@@ -11,21 +11,39 @@ export function useSessionList(): SessionListStore {
   useEffect(() => {
     const lifetime = new AbortController();
     const release = store.activate();
-    void connectTimedEventStream({
-      manager: connection,
-      signal: lifetime.signal,
-      subscribe: subscribeSessionsChanged,
-      onEvent: store.applyChange,
-      timeoutMs: 5_000,
-    }).then((result) => {
-      if (lifetime.signal.aborted) return;
-      store.setLive(result.status === "connected");
-      // Read after installation so initial index changes cannot fall into a gap.
-      // A user-triggered read already in flight needs one reconciliation pass.
-      store.invalidate();
+    let installed = false;
+    let connecting = false;
+    const connect = () => {
+      if (connecting || installed || lifetime.signal.aborted) return;
+      connecting = true;
+      void connectTimedEventStream({
+        manager: connection,
+        signal: lifetime.signal,
+        subscribe: subscribeSessionsChanged,
+        onEvent: store.applyChange,
+        timeoutMs: RPC_CONNECT_TIMEOUT_MS,
+      }).then((result) => {
+        connecting = false;
+        if (lifetime.signal.aborted) return;
+        installed = result.status === "connected";
+        store.setLive(installed && getConnectionSnapshot().status === "connected");
+        if (!installed) console.error("[session-list] subscription failed:", result.status);
+        // Read after installation so changes cannot fall into a gap.
+        store.invalidate();
+      });
+    };
+    const unsubscribeConnection = subscribeConnection(() => {
+      const connected = getConnectionSnapshot().status === "connected";
+      store.setLive(connected && installed);
+      if (connected) {
+        connect();
+        store.invalidate();
+      }
     });
+    connect();
     return () => {
       lifetime.abort();
+      unsubscribeConnection();
       connection.invalidate();
       release();
     };

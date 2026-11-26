@@ -1,4 +1,4 @@
-import { subscribeRunning } from "@/lib/api-client";
+import { getConnectionSnapshot, subscribeConnection, subscribeRunning } from "@/lib/api-client";
 import { useEffect, useState, useCallback, useRef } from "react";
 import type { SessionInfo } from "@/lib/types";
 import {
@@ -145,9 +145,13 @@ export function SessionSidebar({
         if (disposed) off();
         else unsubscribe = off;
       })
-      .catch(() => {});
+      .catch((error) => console.error("[session-sidebar] running subscription failed:", error));
+    const offConnection = subscribeConnection(() => {
+      if (getConnectionSnapshot().status !== "connected") streamAuthoritativeRef.current = false;
+    });
     return () => {
       disposed = true;
+      offConnection();
       unsubscribe?.();
     };
   }, []);

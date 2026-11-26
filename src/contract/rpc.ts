@@ -105,6 +105,8 @@ type RpcClientPort = {
 export function createRpcClient(port: RpcClientPort, options: RpcClientOptions = {}): PiRpc {
   const pending = new Map<string, Pending>();
   const subs = new Map<string, SubEntry>();
+  let closed = false;
+  const closedError = () => new RpcError({ code: "CLOSED", message: "RPC connection closed; the request may have been processed" });
   const configuredTimeout = options.callTimeoutMs;
   const callTimeoutMs =
     typeof configuredTimeout === "number" && Number.isFinite(configuredTimeout) && configuredTimeout > 0
@@ -149,7 +151,8 @@ export function createRpcClient(port: RpcClientPort, options: RpcClientOptions =
   };
 
   const onClose = () => {
-    rejectPending({ code: "CLOSED", message: "RPC port closed" });
+    closed = true;
+    rejectPending({ code: "CLOSED", message: "RPC connection closed; the request may have been processed" });
     subs.clear();
   };
 
@@ -159,6 +162,10 @@ export function createRpcClient(port: RpcClientPort, options: RpcClientOptions =
 
   const invoke = <M extends ApiMethod>(method: M, params: unknown, timeoutMs: number): Promise<ApiResult<M>> =>
     new Promise((resolve, reject) => {
+      if (closed) {
+        reject(closedError());
+        return;
+      }
       const id = makeId();
       const timer = setTimeout(() => {
         if (!pending.delete(id)) return;
@@ -197,6 +204,7 @@ export function createRpcClient(port: RpcClientPort, options: RpcClientOptions =
     },
 
     subscribe(topic, key, on) {
+      if (closed) throw closedError();
       const id = makeId();
       const msg: WireSubscribe = {
         kind: "subscribe",
@@ -227,9 +235,10 @@ export function createRpcClient(port: RpcClientPort, options: RpcClientOptions =
     },
 
     close() {
+      closed = true;
       port.removeEventListener("message", onMessage);
       port.removeEventListener("close", onClose);
-      rejectPending({ code: "CLOSED", message: "RPC port closed" });
+      rejectPending({ code: "CLOSED", message: "RPC connection closed; the request may have been processed" });
       subs.clear();
       try {
         port.close();

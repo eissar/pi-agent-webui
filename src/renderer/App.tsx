@@ -1,6 +1,6 @@
-import { Component, type CSSProperties, type ErrorInfo, type ReactNode, useEffect, useState } from "react";
+import { Component, type CSSProperties, type ErrorInfo, type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 import { AppShell } from "@/components/AppShell";
-import { ensureRpc } from "@/lib/api-client";
+import { ensureRpc, getConnectionSnapshot, subscribeConnection } from "@/lib/api-client";
 import { useChatAppearance } from "@/hooks/useChatAppearance";
 
 class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
@@ -35,6 +35,7 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | 
 
 export function App() {
   const chatAppearance = useChatAppearance();
+  const connection = useSyncExternalStore(subscribeConnection, getConnectionSnapshot);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState("Connecting to backend…");
@@ -67,7 +68,14 @@ export function App() {
     };
   }, []);
 
-  if (error) {
+  useEffect(() => {
+    if (connection.status === "connected") {
+      setReady(true);
+      setError(null);
+    }
+  }, [connection.status]);
+
+  if (error && !ready) {
     return (
       <div style={centerStyle}>
         <div style={cardStyle}>
@@ -94,6 +102,12 @@ export function App() {
 
   return (
     <ErrorBoundary>
+      {connection.status !== "connected" && (
+        <div role="alert" style={{ position: "fixed", top: 0, left: 0, right: 0, zIndex: 10000, padding: "8px 16px", background: "#a33", color: "white", textAlign: "center" }}>
+          {connection.status === "connecting" ? "Reconnecting to backend…" : "Disconnected from backend. Retrying…"}
+          {connection.error && ` ${connection.error}`}
+        </div>
+      )}
       <AppShell
         chatAppearance={chatAppearance.preferences}
         chatAppearanceSaving={chatAppearance.saving}
